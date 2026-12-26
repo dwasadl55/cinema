@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0b0608">
+<title>سينما البيت 🎬</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="author" content="عادل دواس">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<section id="lobby">
+  <div class="card">
+    <img class="logo" src="icon-512.png" alt="">
+    <div class="marquee">سينما البيت</div>
+    <p>احضروا الفيلم سوا، كل واحد من بيته 🍿</p>
+    <input id="name" maxlength="24" placeholder="اسمك">
+    <input id="password" maxlength="50" placeholder="كلمة سر الغرفة (اختياري)">
+    <button id="create" class="gold">🎟️ افتح قاعة جديدة</button>
+    <div class="or">أو ادخل قاعة</div>
+    <input id="code" maxlength="6" placeholder="رمز القاعة" dir="ltr">
+    <button id="join">دخول</button>
+    <div id="error" role="alert"></div>
+    <div class="maker">صنع بواسطة <b>عادل دواس</b></div>
+  </div>
+</section>
+
+<main id="theater" hidden>
+  <header>
+    <b>🎬 سينما البيت <small>— عادل دواس</small></b>
+    <button id="invite">دعوة <span id="roomCode" dir="ltr"></span> 🔗</button>
+    <button id="lights">💡 طفّي الضو</button>
+  </header>
+
+  <div id="hall">
+    <div id="screen">
+      <div id="idle"><div>🎞️</div><p id="idleText">بانتظار الفيلم…</p></div>
+      <div id="ytWrap"></div>
+      <video id="video" playsinline></video>
+      <video id="remote" playsinline autoplay hidden></video>
+      <div id="sub"></div>
+      <div id="floating"></div>
+      <div id="toast"></div>
+      <div id="count"></div>
+      <button id="unblock" class="gold" hidden>▶ اضغط لتشغيل الصوت</button>
+      <div class="curtain l"></div><div class="curtain r"></div>
+    </div>
+
+    <div id="controls">
+      <button id="play">▶</button>
+      <input id="seek" type="range" min="0" max="1000" value="0" dir="ltr">
+      <span id="clock" dir="ltr">0:00</span>
+      <label title="صوت الفيلم">🔊<input id="volume" type="range" min="0" max="100" value="100" dir="ltr"></label>
+      <button id="full">⛶</button>
+    </div>
+
+    <div id="seats"></div>
+
+    <div id="bar">
+      <button id="mic">🎙️ شغّل المايك</button>
+      <span id="reactions"></span>
+    </div>
+
+    <details id="projector">
+      <summary>📽️ غرفة العرض (اختيار الفيلم)</summary>
+      <div class="row">
+        <input id="link" placeholder="رابط يوتيوب أو mp4 / m3u8" dir="ltr">
+        <button id="load" class="gold">اعرض</button>
+      </div>
+      <div class="row">
+        <label class="btn">📁 فيلم من جهازي<input id="file" type="file" accept="video/*,.mkv" hidden></label>
+        <button id="share">🖥️ شارك شاشتي</button>
+        <label class="btn">💬 ملف ترجمة<input id="subs" type="file" accept=".srt,.vtt" hidden></label>
+      </div>
+      <div class="row">
+        <button id="countdown">⏱️ عد تنازلي</button>
+        <button id="stop">⏹️ أوقف العرض</button>
+        <label id="everyoneLabel"><input id="everyone" type="checkbox"> الكل يتحكم</label>
+      </div>
+      <small>ملف الجهاز ومشاركة الشاشة: الأفضل من كمبيوتر بمتصفح Chrome أو Edge.</small>
+    </details>
+  </div>
+
+  <aside id="chat">
+    <div id="messages" aria-live="polite"></div>
+    <form id="chatForm"><input id="msg" maxlength="500" placeholder="اكتب رسالة…" autocomplete="off"><button class="gold">إرسال</button></form>
+  </aside>
+</main>
+
+<div id="audios"></div>
+<script src="/socket.io/socket.io.js"></script>
+<script src="/app.js"></script>
+</body>
+</html>
