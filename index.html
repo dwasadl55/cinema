@@ -16,21 +16,62 @@
   <div class="card">
     <img class="logo" src="icon-512.png" alt="">
     <div class="marquee">سينما البيت</div>
-    <p>احضروا الفيلم سوا، كل واحد من بيته 🍿</p>
-    <input id="name" maxlength="24" placeholder="اسمك">
-    <input id="password" maxlength="50" placeholder="كلمة سر الغرفة (اختياري)">
-    <button id="create" class="gold">🎟️ افتح قاعة جديدة</button>
-    <div class="or">أو ادخل قاعة</div>
-    <input id="code" maxlength="6" placeholder="رمز القاعة" dir="ltr">
-    <button id="join">دخول</button>
-    <div id="error" role="alert"></div>
+
+    <div id="auth">
+      <p>احضروا الفيلم سوا، كل واحد من بيته 🍿</p>
+      <form id="authForm">
+        <input id="username" maxlength="20" placeholder="اسم المستخدم (إنكليزي)" dir="ltr" autocomplete="username" required>
+        <input id="displayName" maxlength="24" placeholder="اسمك اللي بيبين للناس" hidden>
+        <input id="pass" type="password" maxlength="100" placeholder="كلمة السر (8 أحرف أو أكتر)" autocomplete="current-password" required>
+        <button id="authBtn" class="gold">دخول</button>
+      </form>
+      <button id="switchMode" class="link">ما عندي حساب — إنشاء حساب</button>
+      <small id="authNote" hidden>احفظ كلمة السر منيح: ما في استرجاع لها، لأنها مفتاح تشفير رسائلك.</small>
+      <div id="error" role="alert"></div>
+    </div>
+
+    <div id="home" hidden>
+      <div class="wallet">أهلاً <b id="hello"></b> • 🪙 <b id="coins">0</b> سينسر • 🎟️ <b id="free">0</b> مجاني</div>
+      <div id="volatile" class="warn" hidden>⚠️ التخزين مؤقت: الحسابات بتنمحى لما يعيد السيرفر التشغيل.</div>
+      <nav><button data-tab="rooms" class="active">القاعات</button><button data-tab="friends">الأصدقاء <i id="badge"></i></button><button data-tab="me">بروفايلي</button></nav>
+
+      <div id="tab-rooms">
+        <input id="title" maxlength="40" placeholder="اسم القاعة">
+        <input id="password" maxlength="50" placeholder="كلمة سر القاعة (اختياري)">
+        <label class="check"><input id="isPublic" type="checkbox"> قاعة عامة (بتظهر للكل)</label>
+        <button id="create" class="gold">🎟️ افتح قاعة جديدة</button>
+        <div class="row"><input id="code" maxlength="6" placeholder="رمز القاعة" dir="ltr"><button id="join">دخول</button></div>
+        <h3>🟢 القاعات الأونلاين</h3>
+        <div id="rooms"></div>
+      </div>
+
+      <div id="tab-friends" hidden>
+        <form id="addForm" class="row"><input id="friendName" maxlength="20" placeholder="اسم مستخدم صاحبك" dir="ltr"><button class="gold">إضافة</button></form>
+        <div id="requests"></div>
+        <div id="friendList"></div>
+      </div>
+
+      <div id="tab-me" hidden>
+        <div class="stat"><b id="pUser" dir="ltr"></b></div>
+        <div class="row"><input id="pName" maxlength="24"><button id="saveName">حفظ الاسم</button></div>
+        <div class="stat">🎬 أفلام حضرتها: <b id="pWatched">0</b></div>
+        <div class="stat">🪙 رصيد سينسر: <b id="pCoins">0</b> <small>(+5 كل يوم بتفتح فيه)</small></div>
+        <div class="stat">🎟️ مشاهدات مجانية: <b id="pFree"></b></div>
+        <div class="stat">🔗 رابط التطبيق: <b id="appLink" dir="ltr"></b> <button id="shareApp">مشاركة</button></div>
+        <div class="stat">🎁 <span id="refInfo"></span></div>
+        <button id="logout">تسجيل الخروج</button>
+      </div>
+    </div>
     <div class="maker">صنع بواسطة <b>عادل دواس</b></div>
   </div>
 </section>
 
 <main id="theater" hidden>
   <header>
-    <b>🎬 سينما البيت <small>— عادل دواس</small></b>
+    <button id="leave">✕ خروج</button>
+    <b id="roomTitle"></b>
+    <button id="pip" title="نافذة عائمة">⧉</button>
+    <button id="privateBtn">💬 خاص</button>
     <button id="invite">دعوة <span id="roomCode" dir="ltr"></span> 🔗</button>
     <button id="lights">💡 طفّي الضو</button>
   </header>
@@ -46,6 +87,7 @@
       <div id="toast"></div>
       <div id="count"></div>
       <button id="unblock" class="gold" hidden>▶ اضغط لتشغيل الصوت</button>
+      <div id="gate" hidden><p>🎬 في فيلم عم ينعرض</p><button id="buy" class="gold">🎟️ ادخل العرض</button></div>
       <div class="curtain l"></div><div class="curtain r"></div>
     </div>
 
@@ -91,7 +133,16 @@
 </main>
 
 <div id="audios"></div>
+<div id="sheet" class="panel" hidden><header><b>رسائل خاصة 🔒</b><button id="sheetClose">✕</button></header><div id="sheetList"></div></div>
+<div id="dm" class="panel" hidden>
+  <header><b>🔒 <span id="dmName"></span></b><button id="dmClose">✕</button></header>
+  <small>مشفّرة من الطرف للطرف. رمز الأمان (قارنوه بينكم): <b id="safety" dir="ltr"></b></small>
+  <div id="dmMessages"></div>
+  <form id="dmForm"><input id="dmText" maxlength="1000" placeholder="رسالة خاصة…" autocomplete="off"><button class="gold">إرسال</button></form>
+</div>
+<div id="notice" role="status" hidden></div>
 <script src="/socket.io/socket.io.js"></script>
 <script src="/app.js"></script>
+<script src="/account.js"></script>
 </body>
 </html>

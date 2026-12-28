@@ -1,5 +1,5 @@
 const $ = id => document.getElementById(id);
-const socket = io();
+const socket = io({ autoConnect: false });
 const video = $('video'), remote = $('remote');
 
 let myId, room, iceServers = [], offset = 0;
@@ -9,37 +9,33 @@ let movie = null;           // {out: MediaStream, stop()} عند مشاركة م
 let loadedKey = '', yt = null, ytReady = false, hls = null, joinedInfo = null;
 const peers = new Map();    // id -> {pc, streams, senders, ...}
 
-/* ---------- الدخول ---------- */
-const params = new URLSearchParams(location.search);
-$('code').value = params.get('room') || '';
-$('name').value = store('name') || '';
-function store(k, v) { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch { return null; } }
-
-async function join(create) {
-  $('error').textContent = '';
-  const info = { create, name: $('name').value, code: $('code').value, password: $('password').value };
+/* ---------- دخول القاعة والخروج منها ---------- */
+async function joinRoom(info) {
   try { iceServers = (await (await fetch('/ice')).json()).iceServers; } catch {}
-  socket.emit('join', info, res => {
-    if (res.error) return void ($('error').textContent = res.error);
-    store('name', info.name);
-    joinedInfo = { ...info, create: false, code: res.room.code };
-    enter(res);
-  });
+  return new Promise(done => socket.emit('join', info, res => {
+    if (!res.error) { joinedInfo = { code: res.code, password: info.password }; enter(res); }
+    done(res);
+  }));
 }
-$('create').onclick = () => join(true);
-$('join').onclick = () => join(false);
-
 function enter(res) {
   myId = res.id;
   $('lobby').hidden = true;
   $('theater').hidden = false;
-  history.replaceState(null, '', '?room=' + res.room.code);
+  history.replaceState(null, '', '?room=' + res.code);
   $('messages').textContent = '';
   res.chat.forEach(addMessage);
   syncClock();
   res.peers.forEach(getPeer);
-  onRoom(res.room);
-  $('projector').open = isHost();
+}
+function leaveRoom() {
+  if (!room && !joinedInfo) return;
+  socket.emit('leave', () => {});
+  joinedInfo = null; stopMovie(); [...peers.keys()].forEach(dropPeer); meters.clear();
+  micStream?.getTracks().forEach(t => t.stop()); micStream = null;
+  $('mic').textContent = '🎙️ شغّل المايك'; $('mic').classList.remove('on');
+  room = null; loadSource(); $('sub').textContent = '';
+  $('theater').hidden = true; $('lobby').hidden = false;
+  history.replaceState(null, '', '/');
 }
 
 // إعادة الاتصال تلقائياً بعد انقطاع النت
@@ -47,7 +43,7 @@ socket.on('disconnect', () => { system('انقطع الاتصال… عم نحا
 socket.io.on('reconnect', () => {
   if (!joinedInfo) return;
   socket.emit('join', joinedInfo, res => {
-    if (res.error) return system('القاعة سكّرت، حدّث الصفحة وافتح قاعة جديدة');
+    if (res.error) { system('القاعة سكّرت'); return leaveRoom(); }
     enter(res);
     socket.emit('mic', !!micStream?.getAudioTracks()[0].enabled);
   });
@@ -62,6 +58,7 @@ function syncClock() {
 const isHost = () => room?.hostId === myId;
 const canControl = () => room && (isHost() || room.everyoneControls);
 const source = () => room?.state.source;
+const allowed = id => !!room?.users.find(u => u.id === id)?.ticket;
 const expectedTime = () => {
   const s = room.state;
   return s.time + (s.playing ? Math.max(0, Date.now() + offset - s.updatedAt) / 1000 : 0);
@@ -69,8 +66,11 @@ const expectedTime = () => {
 
 socket.on('room', onRoom);
 function onRoom(r) {
+  if (!joinedInfo) return;
+  if (!room) $('projector').open = r.hostId === myId;
   room = r;
   $('roomCode').textContent = r.code;
+  $('roomTitle').textContent = r.title;
   if (movie) {
     const live = source()?.type === 'live' && source().streamId === movie.out.id;
     if (live && !movie.confirmed) {
@@ -82,6 +82,7 @@ function onRoom(r) {
   r.users.forEach(u => u.id !== myId && getPeer(u.id));
   if (!preparing && !(movie && !movie.confirmed)) loadSource();
   peers.forEach(routeStreams);
+  peers.forEach(sendMovie);
   const ctl = canControl();
   for (const id of ['link', 'load', 'file', 'share', 'subs', 'countdown', 'stop']) $(id).disabled = !ctl;
   $('everyoneLabel').hidden = !isHost();
@@ -94,6 +95,7 @@ function onRoom(r) {
 function renderSeats() {
   $('seats').replaceChildren(...room.users.map(u => {
     const seat = el('div', 'seat'); seat.dataset.id = u.id;
+    if (u.id !== myId) { seat.title = 'إضافة صديق'; seat.onclick = () => addFriend(u.uid, u.name); }
     seat.append(el('i', '', [...u.name][0]),
       el('div', '', `${u.id === room.hostId ? '👑' : ''}${u.name} ${u.mic ? '🎙️' : '🔇'}`));
     return seat;
@@ -116,10 +118,12 @@ function loadSource() {
   video.hidden = !(s?.type === 'url' || mine);
   remote.hidden = !(s?.type === 'live' && !mine);
   if (remote.hidden) remote.srcObject = null;
-  $('idle').hidden = !!s;
-  $('screen').classList.toggle('open', !!s);
+  $('idle').hidden = !!s && s.type !== 'locked';
+  $('screen').classList.toggle('open', !!s && s.type !== 'locked');
+  $('gate').hidden = s?.type !== 'locked';
   $('unblock').hidden = true;
   if (!s) return;
+  mediaInfo();
 
   if (s.type === 'url') {
     if (/\.m3u8($|\?)/i.test(s.url) && !video.canPlayType('application/vnd.apple.mpegurl')) loadHls(s.url);
@@ -396,7 +400,7 @@ function attachVoice(p, stream) {
 }
 
 function sendMovie(p) {
-  const tracks = movie ? movie.out.getTracks() : [];
+  const tracks = movie && allowed(p.id) ? movie.out.getTracks() : [];
   p.movieSenders = p.movieSenders.filter(s => {
     if (tracks.includes(s.track)) return true;
     p.pc.removeTrack(s); return false;
@@ -519,10 +523,24 @@ $('lights').onclick = () => {
   const dark = document.body.classList.toggle('dark');
   $('lights').textContent = dark ? '💡 ضوّي' : '💡 طفّي الضو';
 };
-$('invite').onclick = async () => {
-  const url = location.origin + '/?room=' + room.code;
-  if (navigator.share) return navigator.share({ title: 'تعال نحضر فيلم 🍿', url }).catch(() => {});
-  try { await navigator.clipboard.writeText(url); system('انتسخ رابط الدعوة ✅'); }
-  catch { system(url); }
+const share = async url => {
+  if (navigator.share) return navigator.share({ title: 'سينما البيت 🍿', url }).catch(() => {});
+  try { await navigator.clipboard.writeText(url); toast('انتسخ الرابط ✅'); } catch { toast(url); }
+};
+$('invite').onclick = () => share(`${inviteLink()}&room=${room.code}`);
+$('leave').onclick = leaveRoom;
+$('buy').onclick = () => socket.emit('ticket', res => res.error && toast(res.error));
+
+/* ---------- العمل بالخلفية ---------- */
+function mediaInfo() {
+  if (!('mediaSession' in navigator) || !room) return;
+  navigator.mediaSession.metadata = new MediaMetadata({ title: room.title, artist: 'سينما البيت', artwork: [{ src: '/icon-512.png', sizes: '512x512', type: 'image/png' }] });
+}
+remote.autoPictureInPicture = video.autoPictureInPicture = true;
+$('pip').onclick = async () => {
+  const v = remote.hidden ? video : remote;
+  if (source()?.type === 'youtube') return toast('ليوتيوب: كبّر الشاشة ⛶ وبعدين اطلع من التطبيق');
+  try { await (document.pictureInPictureElement ? document.exitPictureInPicture() : v.requestPictureInPicture()); }
+  catch { toast('النافذة العائمة بدها فيلم شغال ومتصفح بيدعمها'); }
 };
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
