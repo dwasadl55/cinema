@@ -48,7 +48,18 @@ let registering = false;
 // نحفظ اسم الداعي من الرابط حتى إنشاء الحساب
 try { const r = new URLSearchParams(location.search).get('ref'); if (r) localStorage.setItem('ref', r.toLowerCase()); } catch {}
 function invitedBy() { try { return localStorage.getItem('ref') || ''; } catch { return ''; } }
-const inviteLink = () => `${location.origin}/?ref=${me.username}`;
+const inviteLink = () => `${location.origin}/?ref=${me.handle}`;
+// يعزل @الاسم عن اتجاه الكتابة العربي
+const at = handle => '\u2066@' + handle + '\u2069';
+function avatar(id, name, v) {
+  const box = el('i', 'av', [...(name || '?')][0]);
+  if (v) {
+    const img = el('img'); img.alt = ''; img.src = `/api/avatar/${id}?v=${v}`;
+    img.onerror = () => img.remove();
+    box.append(img);
+  }
+  return box;
+}
 $('switchMode').onclick = () => {
   registering = !registering;
   $('displayName').hidden = !registering;
@@ -63,7 +74,9 @@ $('authForm').onsubmit = async e => {
   if (password.length < 8) return void ($('error').textContent = 'كلمة السر 8 أحرف على الأقل');
   $('authBtn').disabled = true;
   try {
-    const { authKey, wrapKey } = await derive(username, password);
+    // بعد تغيير @الاسم يبقى معرّف الحساب الأصلي هو المستخدم في التشفير
+    const id = registering ? username : (await api('prelogin', { username })).id;
+    const { authKey, wrapKey } = await derive(id, password);
     let data;
     if (registering) {
       const pair = await crypto.subtle.generateKey(curve, true, ['deriveKey']);
@@ -74,7 +87,7 @@ $('authForm').onsubmit = async e => {
         pub: b64(await crypto.subtle.exportKey('raw', pair.publicKey)),
         wrapped: b64(new Uint8Array([...iv, ...new Uint8Array(sealed)])),
       });
-    } else data = await api('login', { username, authKey });
+    } else data = await api('login', { username: id, authKey });
     privateKey = await unwrap(data.wrapped, wrapKey);
     await keyStore('readwrite', s => s.put(privateKey, data.username));
     $('pass').value = '';
@@ -95,7 +108,11 @@ function setMe(data) {
   $('free').textContent = data.freeLeft;
   $('hello').textContent = data.name;
   $('pName').value = data.name;
-  $('pUser').textContent = '@' + data.username;
+  $('pUser').textContent = '@' + data.handle;
+  $('pHandle').value = data.handle; $('handleNote').textContent = '';
+  $('pAvatar').replaceChildren(avatar(data.username, data.name, data.av));
+  $('noAvatar').hidden = !data.av;
+  $('appLink').textContent = inviteLink();
   $('pWatched').textContent = data.watched;
   $('pCoins').textContent = data.coins;
   $('refInfo').textContent = `شارك رابطك: +${data.refBonus} سينسر عن كل صاحب جديد بيحضر أول فيلم (${data.refCount} من ${data.refMax})`;
@@ -130,7 +147,10 @@ function loadRooms() {
     if (!res.rooms) return;
     $('rooms').replaceChildren(...res.rooms.map(r => {
       const row = el('button', 'item');
-      row.append(el('b', '', `${r.locked ? '🔒' : '🎬'} ${r.title}`), el('span', '', `${r.host} • ${r.count}/10 👥${r.showing ? ' • عم يعرض' : ''}`));
+      const title = el('b'), info = el('span');
+      title.append(r.locked ? '🔒 ' : '🎬 ', el('bdi', '', r.title));
+      info.append(el('bdi', '', r.host), ' • ', el('bdi', '', `${r.count}/10`), ` 👥${r.showing ? ' • عم يعرض' : ''}`);
+      row.append(title, info);
       row.onclick = () => enterCode(r.code);
       return row;
     }));
@@ -145,29 +165,120 @@ function loadFriends() {
     if (!res.friends) return;
     friends = res.friends;
     $('badge').textContent = res.requests.length || '';
-    $('requests').replaceChildren(...res.requests.map(name => {
+    $('requests').replaceChildren(...res.requests.map(r => {
       const row = el('div', 'item'), yes = el('button', 'gold', 'قبول'), no = el('button', '', 'رفض');
-      yes.onclick = () => socket.emit('friend-answer', { username: name, yes: true }, r => toast(r.message || r.error || 'تم'));
-      no.onclick = () => socket.emit('friend-answer', { username: name, yes: false }, () => {});
-      row.append(el('b', '', `@${name} بده يضيفك`), yes, no);
+      yes.onclick = () => socket.emit('friend-answer', { username: r.username, yes: true }, x => toast(x.message || x.error || 'تم'));
+      no.onclick = () => socket.emit('friend-answer', { username: r.username, yes: false }, () => {});
+      row.append(person(r, 'بدو يضيفك'), yes, no);
       return row;
     }));
     for (const list of [$('friendList'), $('sheetList')]) {
       list.replaceChildren(...friends.map(f => {
-        const row = el('button', 'item');
-        row.append(el('b', '', `${f.online ? '🟢' : '⚪'} ${f.name}`), el('span', '', `@${f.username} • 🎬 ${f.watched}`));
-        row.onclick = () => openDm(f);
+        const row = el('div', 'item'), dm = el('button', '', '💬');
+        dm.title = 'رسالة خاصة'; dm.onclick = () => openDm(f);
+        row.append(person(f, `🎬 ${f.watched}`, f.online), dm);
         return row;
       }));
       if (!friends.length) list.append(el('p', 'muted', 'لسا ما عندك أصحاب. ضيفهم باسم المستخدم.'));
     }
   });
 }
-socket.on('social', () => { loadFriends(); reloadMe(); });
-function addFriend(username, name) {
-  if (username === me.username || friends.some(f => f.username === username)) return toast(`${name} ضمن أصحابك`);
-  if (confirm(`تبعت طلب صداقة لـ ${name}؟`)) socket.emit('friend-add', username, r => toast(r.message || r.error));
+// صورة + اسم + @معرّف، والضغط يفتح البروفايل
+function person(u, extra, online) {
+  const box = el('button', 'person'), text = el('span'), name = el('b'), line = el('small');
+  if (online !== undefined) name.append(online ? '🟢 ' : '⚪ ');
+  name.append(el('bdi', '', u.name));
+  const handle = el('bdi', '', '@' + u.handle); handle.dir = 'ltr';
+  line.append(handle, ' • ', el('bdi', '', extra));
+  text.append(name, line);
+  box.append(avatar(u.username, u.name, u.av), text);
+  box.onclick = () => openProfile(u.username);
+  return box;
 }
+socket.on('social', () => { loadFriends(); reloadMe(); });
+
+/* ---------- بروفايل المستخدمين والحظر ---------- */
+let shown = null;
+async function openProfile(id) {
+  if (!id || id === me.username) return;
+  let p;
+  try { p = await api('profile/' + encodeURIComponent(id)); } catch (e) { return toast(e.message); }
+  shown = p;
+  $('uAvatar').replaceChildren(avatar(p.id, p.name, p.av));
+  $('uName').textContent = p.name;
+  $('uHandle').textContent = '@' + p.handle;
+  $('uWatched').textContent = p.watched;
+  $('uAdd').hidden = p.blockedByMe || p.friend || p.sent;
+  $('uAdd').textContent = p.incoming ? '✅ قبول طلب الصداقة' : '➕ إضافة صديق';
+  $('uDm').hidden = !p.friend;
+  $('uNote').textContent = p.blockedByMe ? 'إنت حاظر هالمستخدم' : p.friend ? 'صاحبك ✅' : p.sent ? 'طلبك بانتظار الرد' : '';
+  $('uBlock').textContent = p.blockedByMe ? 'رفع الحظر' : '🚫 حظر';
+  $('profile').hidden = false;
+}
+$('profileClose').onclick = () => { $('profile').hidden = true; };
+$('uAdd').onclick = () => socket.emit('friend-add', shown.handle, r => { toast(r.message || r.error); openProfile(shown.id); });
+$('uDm').onclick = () => {
+  const friend = friends.find(f => f.username === shown.id);
+  if (!friend) return;
+  $('profile').hidden = true; openDm(friend);
+};
+$('uBlock').onclick = async () => {
+  const blocking = !shown.blockedByMe;
+  if (blocking && !confirm(`تحظر ${shown.name}؟ بتنشال الصداقة وما عاد يقدر يراسلك أو يضيفك.`)) return;
+  try {
+    await api(blocking ? 'block' : 'unblock', { id: shown.id });
+    toast(blocking ? 'انحظر ✅' : 'انرفع الحظر ✅');
+    if (blocking && dmWith?.username === shown.id) { $('dm').hidden = true; dmWith = null; }
+    $('profile').hidden = true;
+    loadFriends(); loadBlocked(); loadRooms();
+  } catch (e) { toast(e.message); }
+};
+async function loadBlocked() {
+  try {
+    const { blocked } = await api('blocked');
+    $('blockedList').replaceChildren(...blocked.map(u => {
+      const row = el('div', 'item'), who = el('span'), handle = el('bdi', '', '@' + u.handle), undo = el('button', '', 'رفع الحظر');
+      handle.dir = 'ltr';
+      who.append(el('bdi', '', u.name), ' ', handle);
+      undo.onclick = async () => { try { await api('unblock', { id: u.id }); toast('انرفع الحظر ✅'); loadBlocked(); } catch (e) { toast(e.message); } };
+      row.append(who, undo);
+      return row;
+    }));
+    if (!blocked.length) $('blockedList').append(el('p', 'muted', 'ما في حدا محظور'));
+  } catch {}
+}
+
+/* ---------- تغيير @الاسم والصورة ---------- */
+let checkTimer;
+function checkName(input, note, own) {
+  clearTimeout(checkTimer);
+  const name = input.value.trim().toLowerCase();
+  note.textContent = ''; note.className = 'hint';
+  if (!name || name === own) return;
+  checkTimer = setTimeout(async () => {
+    try {
+      const r = await api('available?u=' + encodeURIComponent(name));
+      if (input.value.trim().toLowerCase() !== name) return;
+      note.textContent = r.available ? '✅ الاسم متاح' : r.reason === 'format' ? '3-20 حرف إنكليزي أو رقم أو _' : '❌ اسم المستخدم مأخوذ';
+      note.classList.add(r.available ? 'good' : 'bad');
+    } catch {}
+  }, 400);
+}
+$('pHandle').oninput = () => checkName($('pHandle'), $('handleNote'), me.handle);
+$('username').oninput = () => { if (registering) checkName($('username'), $('userNote')); else $('userNote').textContent = ''; };
+$('saveHandle').onclick = async () => { try { setMe(await api('handle', { handle: $('pHandle').value })); toast('انحفظ ✅'); } catch (e) { toast(e.message); } };
+$('avatarFile').onchange = async e => {
+  const file = e.target.files[0]; e.target.value = '';
+  if (!file) return;
+  try {
+    const bitmap = await createImageBitmap(file), side = Math.min(bitmap.width, bitmap.height);
+    const canvas = el('canvas'); canvas.width = canvas.height = 128;
+    canvas.getContext('2d').drawImage(bitmap, (bitmap.width - side) / 2, (bitmap.height - side) / 2, side, side, 0, 0, 128, 128);
+    setMe(await api('avatar', { image: canvas.toDataURL('image/jpeg', 0.82).split(',')[1] }));
+    toast('تغيرت الصورة ✅');
+  } catch (err) { toast(err.message || 'ما قدرت أقرأ الصورة'); }
+};
+$('noAvatar').onclick = async () => { try { setMe(await api('avatar', { image: null })); } catch (e) { toast(e.message); } };
 $('addForm').onsubmit = e => {
   e.preventDefault();
   socket.emit('friend-add', $('friendName').value.trim(), r => { toast(r.message || r.error); if (r.ok) $('friendName').value = ''; });
@@ -206,7 +317,7 @@ function showDm(m) {
 socket.on('dm', m => {
   const other = m.from === me.username ? m.to : m.from;
   if (dmWith?.username === other && !$('dm').hidden) showDm(m);
-  else if (m.from !== me.username) toast(`💬 رسالة خاصة جديدة من @${m.from}`);
+  else if (m.from !== me.username) toast(`💬 رسالة خاصة جديدة من ${at(friends.find(f => f.username === m.from)?.handle || m.from)}`);
 });
 $('dmForm').onsubmit = async e => {
   e.preventDefault();
@@ -224,7 +335,7 @@ $('sheetClose').onclick = () => { $('sheet').hidden = true; };
 /* ---------- البروفايل والتبويبات ---------- */
 function showTab(name) {
   for (const t of ['rooms', 'friends', 'me']) { $('tab-' + t).hidden = t !== name; document.querySelector(`[data-tab="${t}"]`).classList.toggle('active', t === name); }
-  if (name === 'me') reloadMe(); else if (name === 'friends') loadFriends(); else loadRooms();
+  if (name === 'me') { reloadMe(); loadBlocked(); } else if (name === 'friends') loadFriends(); else loadRooms();
 }
 document.querySelectorAll('[data-tab]').forEach(b => { b.onclick = () => showTab(b.dataset.tab); });
 $('saveName').onclick = async () => { try { setMe(await api('name', { name: $('pName').value })); toast('انحفظ ✅'); } catch (e) { toast(e.message); } };
@@ -232,7 +343,6 @@ $('logout').onclick = async () => {
   try { await keyStore('readwrite', s => s.delete(me.username)); await api('logout', {}); } catch {}
   location.href = '/';
 };
-$('appLink').textContent = location.host;
 $('shareApp').onclick = () => share(inviteLink());
 
 (async () => {

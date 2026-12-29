@@ -15,12 +15,13 @@
 <section id="lobby">
   <div class="card">
     <img class="logo" src="icon-512.png" alt="">
-    <div class="marquee">سينما البيت</div>
+    <h1 class="marquee">سينما البيت</h1>
 
     <div id="auth">
       <p>احضروا الفيلم سوا، كل واحد من بيته 🍿</p>
       <form id="authForm">
-        <input id="username" maxlength="20" placeholder="اسم المستخدم (إنكليزي)" dir="ltr" autocomplete="username" required>
+        <input id="username" maxlength="20" placeholder="اسم المستخدم (إنكليزي)" dir="ltr" autocomplete="username" autocapitalize="off" required>
+        <div id="userNote" class="hint"></div>
         <input id="displayName" maxlength="24" placeholder="اسمك اللي بيبين للناس" hidden>
         <input id="pass" type="password" maxlength="100" placeholder="كلمة السر (8 أحرف أو أكتر)" autocomplete="current-password" required>
         <button id="authBtn" class="gold">دخول</button>
@@ -31,12 +32,15 @@
     </div>
 
     <div id="home" hidden>
-      <div class="wallet">أهلاً <b id="hello"></b> • 🪙 <b id="coins">0</b> سينسر • 🎟️ <b id="free">0</b> مجاني</div>
+      <div class="wallet">
+        <div class="greet">أهلاً <bdi id="hello"></bdi></div>
+        <div class="chips"><span>🪙 <bdi id="coins">0</bdi> سينسر</span><span>🎟️ <bdi id="free">0</bdi> مجاني</span></div>
+      </div>
       <div id="volatile" class="warn" hidden>⚠️ التخزين مؤقت: الحسابات بتنمحى لما يعيد السيرفر التشغيل.</div>
       <nav><button data-tab="rooms" class="active">القاعات</button><button data-tab="friends">الأصدقاء <i id="badge"></i></button><button data-tab="me">بروفايلي</button></nav>
 
       <div id="tab-rooms">
-        <input id="title" maxlength="40" placeholder="اسم القاعة">
+        <input id="title" maxlength="40" placeholder="اسم القاعة" dir="auto">
         <input id="password" maxlength="50" placeholder="كلمة سر القاعة (اختياري)">
         <label class="check"><input id="isPublic" type="checkbox"> قاعة عامة (بتظهر للكل)</label>
         <button id="create" class="gold">🎟️ افتح قاعة جديدة</button>
@@ -52,13 +56,19 @@
       </div>
 
       <div id="tab-me" hidden>
-        <div class="stat"><b id="pUser" dir="ltr"></b></div>
-        <div class="row"><input id="pName" maxlength="24"><button id="saveName">حفظ الاسم</button></div>
+        <div id="pAvatar" class="big"></div>
+        <div class="stat"><bdi id="pUser" dir="ltr"></bdi></div>
+        <div class="row center"><label class="btn">📷 تغيير الصورة<input id="avatarFile" type="file" accept="image/*" hidden></label><button id="noAvatar" hidden>حذف الصورة</button></div>
+        <div class="row"><input id="pName" maxlength="24" dir="auto" aria-label="الاسم الظاهر"><button id="saveName">حفظ الاسم</button></div>
+        <div class="row"><input id="pHandle" maxlength="20" dir="ltr" autocapitalize="off" aria-label="اسم المستخدم"><button id="saveHandle">تغيير @</button></div>
+        <div id="handleNote" class="hint"></div>
         <div class="stat">🎬 أفلام حضرتها: <b id="pWatched">0</b></div>
         <div class="stat">🪙 رصيد سينسر: <b id="pCoins">0</b> <small>(+5 كل يوم بتفتح فيه)</small></div>
         <div class="stat">🎟️ مشاهدات مجانية: <b id="pFree"></b></div>
-        <div class="stat">🔗 رابط التطبيق: <b id="appLink" dir="ltr"></b> <button id="shareApp">مشاركة</button></div>
+        <div class="stat">🔗 رابط دعوتك<bdi id="appLink" class="applink" dir="ltr"></bdi><button id="shareApp">مشاركة</button></div>
         <div class="stat">🎁 <span id="refInfo"></span></div>
+        <h3>🚫 المحظورين</h3>
+        <div id="blockedList"></div>
         <button id="logout">تسجيل الخروج</button>
       </div>
     </div>
@@ -86,7 +96,6 @@
       <div id="floating"></div>
       <div id="toast"></div>
       <div id="count"></div>
-      <button id="unblock" class="gold" hidden>▶ اضغط لتشغيل الصوت</button>
       <div id="gate" hidden><p>🎬 في فيلم عم ينعرض</p><button id="buy" class="gold">🎟️ ادخل العرض</button></div>
       <div class="curtain l"></div><div class="curtain r"></div>
     </div>
@@ -126,9 +135,11 @@
     </details>
   </div>
 
+  <button id="unblock" class="gold" hidden>▶ اضغط لتشغيل الصوت</button>
+
   <aside id="chat">
     <div id="messages" aria-live="polite"></div>
-    <form id="chatForm"><input id="msg" maxlength="500" placeholder="اكتب رسالة…" autocomplete="off"><button class="gold">إرسال</button></form>
+    <form id="chatForm"><input id="msg" maxlength="500" placeholder="اكتب رسالة…" autocomplete="off" dir="auto"><button class="gold">إرسال</button></form>
   </aside>
 </main>
 
@@ -138,7 +149,18 @@
   <header><b>🔒 <span id="dmName"></span></b><button id="dmClose">✕</button></header>
   <small>مشفّرة من الطرف للطرف. رمز الأمان (قارنوه بينكم): <b id="safety" dir="ltr"></b></small>
   <div id="dmMessages"></div>
-  <form id="dmForm"><input id="dmText" maxlength="1000" placeholder="رسالة خاصة…" autocomplete="off"><button class="gold">إرسال</button></form>
+  <form id="dmForm"><input id="dmText" maxlength="1000" placeholder="رسالة خاصة…" autocomplete="off" dir="auto"><button class="gold">إرسال</button></form>
+</div>
+<div id="profile" class="panel" hidden>
+  <header><b>البروفايل</b><button id="profileClose">✕</button></header>
+  <div id="uAvatar" class="big"></div>
+  <h2><bdi id="uName"></bdi></h2>
+  <div class="center"><bdi id="uHandle" dir="ltr"></bdi></div>
+  <div class="stat center">🎬 أفلام حضرها: <bdi id="uWatched">0</bdi></div>
+  <div id="uNote" class="center muted"></div>
+  <button id="uAdd" class="gold">➕ إضافة صديق</button>
+  <button id="uDm">💬 رسالة خاصة</button>
+  <button id="uBlock" class="danger">🚫 حظر</button>
 </div>
 <div id="notice" role="status" hidden></div>
 <script src="/socket.io/socket.io.js"></script>

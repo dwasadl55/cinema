@@ -31,15 +31,14 @@ function leaveRoom() {
   if (!room && !joinedInfo) return;
   socket.emit('leave', () => {});
   joinedInfo = null; stopMovie(); [...peers.keys()].forEach(dropPeer); meters.clear();
-  micStream?.getTracks().forEach(t => t.stop()); micStream = null;
-  $('mic').textContent = '🎙️ شغّل المايك'; $('mic').classList.remove('on');
-  room = null; loadSource(); $('sub').textContent = '';
+  room = null; closeMic(); loadSource(); $('sub').textContent = '';
   $('theater').hidden = true; $('lobby').hidden = false;
   history.replaceState(null, '', '/');
 }
 
 // إعادة الاتصال تلقائياً بعد انقطاع النت
 socket.on('disconnect', () => { system('انقطع الاتصال… عم نحاول نرجع'); [...peers.keys()].forEach(dropPeer); stopMovie(); });
+socket.on('kicked', () => { leaveRoom(); toast('طلعت من القاعة'); });
 socket.io.on('reconnect', () => {
   if (!joinedInfo) return;
   socket.emit('join', joinedInfo, res => {
@@ -95,9 +94,10 @@ function onRoom(r) {
 function renderSeats() {
   $('seats').replaceChildren(...room.users.map(u => {
     const seat = el('div', 'seat'); seat.dataset.id = u.id;
-    if (u.id !== myId) { seat.title = 'إضافة صديق'; seat.onclick = () => addFriend(u.uid, u.name); }
-    seat.append(el('i', '', [...u.name][0]),
-      el('div', '', `${u.id === room.hostId ? '👑' : ''}${u.name} ${u.mic ? '🎙️' : '🔇'}`));
+    if (u.id !== myId) { seat.title = 'البروفايل'; seat.onclick = () => openProfile(u.uid); }
+    const label = el('div');
+    label.append(u.id === room.hostId ? '👑' : '', el('bdi', '', u.name), u.mic ? ' 🎙️' : ' 🔇');
+    seat.append(avatar(u.uid, u.name, u.av), label);
     return seat;
   }));
 }
@@ -121,7 +121,8 @@ function loadSource() {
   $('idle').hidden = !!s && s.type !== 'locked';
   $('screen').classList.toggle('open', !!s && s.type !== 'locked');
   $('gate').hidden = s?.type !== 'locked';
-  $('unblock').hidden = true;
+  // لا نخفي الزر إذا كان صوت أحد الحضور ما زال محجوباً
+  $('unblock').hidden = ![...document.querySelectorAll('audio')].some(a => a.srcObject && a.paused);
   if (!s) return;
   mediaInfo();
 
@@ -356,6 +357,7 @@ function getPeer(id) {
   const p = { id, pc, streams: new Map(), movieSenders: [], making: false, ignore: false, polite: myId < id, audio: el('audio'), queue: Promise.resolve() };
   p.audio.autoplay = true; $('audios').append(p.audio);
   peers.set(id, p);
+  p.micSender = null;
   const send = data => socket.emit('signal', { to: id, data });
   pc.onnegotiationneeded = async () => {
     try { p.making = true; await pc.setLocalDescription(); send({ description: pc.localDescription }); }
@@ -364,7 +366,11 @@ function getPeer(id) {
   };
   pc.onicecandidate = e => e.candidate && send({ candidate: e.candidate });
   pc.oniceconnectionstatechange = () => {
-    if (pc.iceConnectionState === 'failed') { pc.restartIce(); system('مشكلة اتصال صوت/بث مع أحد الحضور (قد تحتاج TURN)'); }
+    const state = pc.iceConnectionState;
+    clearTimeout(p.retry);
+    if (state === 'failed') { pc.restartIce(); system('مشكلة اتصال صوت/بث مع أحد الحضور (قد تحتاج TURN)'); }
+    // انقطاع مؤقت: نعطيه مهلة ثم نعيد التفاوض
+    if (state === 'disconnected') p.retry = setTimeout(() => pc.iceConnectionState === 'disconnected' && pc.restartIce(), 4000);
   };
   pc.ontrack = e => {
     const stream = e.streams[0]; if (!stream) return;
@@ -372,7 +378,7 @@ function getPeer(id) {
     stream.onaddtrack = stream.onremovetrack = () => routeStreams(p);
     routeStreams(p);
   };
-  if (micStream) { announceMic(id); pc.addTrack(micStream.getAudioTracks()[0], micStream); }
+  addMic(p);
   sendMovie(p);
   return p;
 }
@@ -439,26 +445,65 @@ async function onSignal(p, { description, candidate, mic }) {
 }
 function dropPeer(id) {
   const p = peers.get(id); if (!p) return;
-  p.pc.close(); p.audio.remove(); peers.delete(id);
+  clearTimeout(p.retry);
+  p.pc.close(); p.audio.srcObject = null; p.audio.remove(); peers.delete(id); meters.delete(id);
 }
 socket.on('peer-left', dropPeer);
 
 /* ---------- المايك ---------- */
 const announceMic = id => micStream && socket.emit('signal', { to: id, data: { mic: micStream.id } });
-$('mic').onclick = async () => {
-  if (!micStream) {
-    try { micStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }); }
-    catch { return system('ما قدرت أوصل للمايك. اسمح بالإذن، ولازم الموقع يكون https.'); }
-    peers.forEach(p => { announceMic(p.id); p.pc.addTrack(micStream.getAudioTracks()[0], micStream); });
-    watchVoice(myId, micStream);
-  } else {
-    const t = micStream.getAudioTracks()[0]; t.enabled = !t.enabled;
-  }
-  const on = micStream.getAudioTracks()[0].enabled;
-  socket.emit('mic', on);
-  $('mic').textContent = on ? '🎙️ المايك شغال' : '🔇 المايك مكتوم';
+function addMic(p) {
+  if (!micStream) return;
+  announceMic(p.id);
+  p.micSender = p.pc.addTrack(micStream.getAudioTracks()[0], micStream);
+}
+function micButton() {
+  const track = micStream?.getAudioTracks()[0];
+  const on = !!track && track.enabled;
+  $('mic').textContent = !track ? '🎙️ شغّل المايك' : on ? '🎙️ المايك شغال' : '🔇 المايك مكتوم';
   $('mic').classList.toggle('on', on);
+  if (room) socket.emit('mic', on);
+}
+// يوقف المايك وينظّف كل ما يتعلق فيه
+function closeMic() {
+  const stream = micStream; micStream = null;
+  stream?.getTracks().forEach(t => { t.onended = null; t.stop(); });
+  peers.forEach(p => { if (p.micSender && p.pc.signalingState !== 'closed') p.pc.removeTrack(p.micSender); p.micSender = null; });
+  meters.delete(myId);
+  micButton();
+}
+const micErrors = {
+  NotAllowedError: 'المايك مرفوض. من قفل العنوان 🔒 فعّل إذن المايكروفون وجرّب مرة تانية.',
+  NotFoundError: 'ما لقيت مايك على هالجهاز.',
+  NotReadableError: 'المايك مشغول بتطبيق تاني (مكالمة مثلاً). سكّره وجرّب.',
 };
+let micBusy = false;
+$('mic').onclick = async () => {
+  if (micStream) {
+    const t = micStream.getAudioTracks()[0]; t.enabled = !t.enabled;
+    return micButton();
+  }
+  if (micBusy) return;
+  if (!navigator.mediaDevices?.getUserMedia) return system('هالمتصفح ما بيسمح بالمايك. افتح الرابط بمتصفح Chrome، مش من داخل واتساب أو إنستغرام.');
+  micBusy = true;
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+    if (!room) { stream.getTracks().forEach(t => t.stop()); return; }   // طلعت قبل ما توافق على الإذن
+    micStream = stream;
+    stream.getAudioTracks()[0].onended = () => { closeMic(); system('توقف المايك. اضغط "شغّل المايك" لترجّعه.'); };
+    peers.forEach(addMic);
+    watchVoice(myId, stream);
+    micButton();
+  } catch (e) {
+    system(micErrors[e.name] || 'ما قدرت أشغّل المايك. افتح الرابط بمتصفح Chrome وجرّب.');
+  } finally { micBusy = false; }
+};
+// بعد الرجوع من الخلفية نعيد تشغيل الأصوات
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden || !room) return;
+  audioCtx?.resume();
+  document.querySelectorAll('audio').forEach(a => a.srcObject && a.paused && a.play().catch(() => { $('unblock').hidden = false; }));
+});
 // إضاءة كرسي المتكلم
 let audioCtx;
 document.addEventListener('click', () => audioCtx?.resume());
@@ -481,15 +526,18 @@ setInterval(() => {
 }, 200);
 
 /* ---------- الدردشة والتفاعلات ---------- */
-function addMessage({ name, text }) {
-  const p = el('p'); p.append(el('b', '', name + ': '), document.createTextNode(text));
+function addMessage({ uid, name, text }) {
+  const p = el('p'), who = el('b', 'who'), body = el('bdi', '', text);
+  who.append(el('bdi', '', name), ':');
+  who.onclick = () => openProfile(uid);
+  p.append(who, ' ', body);
   $('messages').append(p); $('messages').scrollTop = 1e9;
 }
 function system(text) { $('messages').append(el('p', 'sys', text)); $('messages').scrollTop = 1e9; }
 socket.on('system', system);
 socket.on('chat', m => {
   addMessage(m);
-  const t = el('div', '', `${m.name}: ${m.text}`);
+  const t = el('div'); t.append(el('bdi', '', m.name), ': ', el('bdi', '', m.text));
   $('toast').append(t); setTimeout(() => t.remove(), 5000);
 });
 $('chatForm').onsubmit = e => {

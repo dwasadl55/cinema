@@ -50,10 +50,24 @@ app.use((req, res, next) => {
   next();
 });
 
+/* ---------- الأسماء والحظر ---------- */
+const handleOf = u => u.handle || u.username;
+const avOf = u => (u.avatar ? u.avatarV || 1 : 0);
+// الحظر يسري بالاتجاهين
+const blk = (a, b) => !!(a.blocked?.includes(b.username) || b.blocked?.includes(a.username));
+async function findByName(name) {
+  name = str(name, 20).toLowerCase();
+  if (!isUsername(name)) return null;
+  const id = await store.owner(name);
+  return id ? store.getUser(id) : null;
+}
+
 /* ---------- الملفات المسموحة فقط ---------- */
 const PUBLIC = ['index.html', 'app.js', 'account.js', 'style.css', 'manifest.json', 'sw.js', 'icon-192.png', 'icon-512.png', 'maskable-512.png', 'apple-touch-icon.png'];
 app.get('/', (req, res) => res.sendFile(path.join(__dirname, 'index.html')));
 for (const f of PUBLIC) app.get('/' + f, (req, res) => res.sendFile(path.join(__dirname, f)));
+for (const w of [400, 700, 800]) for (const set of ['arabic', 'latin'])
+  app.get(`/vendor/tajawal-${set}-${w}.woff2`, (req, res) => res.set('Cache-Control', 'public, max-age=2592000').sendFile(path.join(__dirname, `node_modules/@fontsource/tajawal/files/tajawal-${set}-${w}-normal.woff2`)));
 app.get('/vendor/hls.js', (req, res) => res.sendFile(path.join(__dirname, 'node_modules/hls.js/dist/hls.min.js')));
 
 /* ---------- الحسابات ---------- */
@@ -79,18 +93,20 @@ function refresh(u) {
 function profile(u) {
   refresh(u);
   return {
-    username: u.username, name: u.name, coins: u.coins, watched: u.watched,
+    username: u.username, handle: handleOf(u), av: avOf(u), name: u.name, coins: u.coins, watched: u.watched,
     freeLeft: FREE_VIEWS - u.freeUsed, freeResetAt: u.freeStart ? u.freeStart + FREE_WINDOW : 0,
     filmCost: FILM_COST, refBonus: REF_BONUS, refCount: u.refCount || 0, refMax: REF_MAX, friends: u.friends, requests: u.requests, pub: u.pub, wrapped: u.wrapped, persistent: store.persistent,
   };
 }
 
 const api = express.Router();
-api.use(express.json({ limit: '10kb' }));
+const smallJson = express.json({ limit: '10kb' }), avatarJson = express.json({ limit: '40kb' });
+api.use((req, res, next) => (req.path === '/avatar' ? avatarJson : smallJson)(req, res, next));
 api.use((req, res, next) => {
   res.set('Cache-Control', 'no-store');
   if (req.method !== 'GET' && !sameOrigin(req)) return res.status(403).json({ error: 'طلب مرفوض' });
-  if (limited('api:' + clientIp(req), 120, 60000)) return res.status(429).json({ error: 'طلبات كتير، استنى شوي' });
+  const picture = req.method === 'GET' && req.path.startsWith('/avatar/');
+  if (limited((picture ? 'img:' : 'api:') + clientIp(req), picture ? 600 : 120, 60000)) return res.status(429).json({ error: 'طلبات كتير، استنى شوي' });
   next();
 });
 const route = fn => (req, res, next) => fn(req, res).catch(next);
@@ -103,7 +119,8 @@ api.post('/register', route(async (req, res) => {
   if (limited('reg:' + clientIp(req), 5, 864e5)) return res.status(429).json({ error: 'وصلت لحد إنشاء الحسابات اليوم' });
   const salt = crypto.randomBytes(16);
   const ip = sha('ip:' + clientIp(req)).slice(0, 16);
-  const inviter = isUsername(b.ref) && b.ref !== username ? await store.getUser(b.ref) : null;
+  let inviter = b.ref ? await findByName(b.ref) : null;
+  if (inviter?.username === username) inviter = null;
   const u = {
     // لا مكافأة إذا الداعي والمدعو من نفس الشبكة
     ip, ref: inviter && inviter.ip !== ip ? inviter.username : null, refCount: 0,
@@ -111,12 +128,28 @@ api.post('/register', route(async (req, res) => {
     pub: b.pub, wrapped: b.wrapped, coins: WELCOME, watched: 0, freeUsed: 0, freeStart: 0,
     lastDaily: new Date().toISOString().slice(0, 10), tickets: {}, friends: [], requests: [], sessions: [],
   };
-  if (!(await store.createUser(u))) return res.status(409).json({ error: 'اسم المستخدم مأخوذ' });
+  if (!(await store.claim(username, username)) || !(await store.createUser(u))) return res.status(409).json({ error: 'اسم المستخدم مأخوذ' });
   await startSession(res, u);
   res.json(profile(u));
 }));
+// معرّف الحساب ثابت (يدخل في اشتقاق المفتاح)، واسم @ ممكن يتغير
+api.post('/prelogin', route(async (req, res) => {
+  const name = str(obj(req.body).username, 20).toLowerCase();
+  if (limited('pre:' + clientIp(req), 30, 15 * 60000)) return res.status(429).json({ error: 'محاولات كتير، جرّب بعد ربع ساعة' });
+  res.json({ id: (isUsername(name) && await store.owner(name)) || name });
+}));
+api.get('/available', route(async (req, res) => {
+  const name = str(req.query.u, 20).toLowerCase();
+  if (limited('avail:' + clientIp(req), 40, 60000)) return res.status(429).json({ error: 'على مهلك شوي' });
+  if (!isUsername(name)) return res.json({ available: false, reason: 'format' });
+  const u = await sessionUser(req);
+  const o = await store.owner(name);
+  res.json({ available: !o || o === u?.username });
+}));
 api.post('/login', route(async (req, res) => {
-  const b = obj(req.body), username = str(b.username, 20).toLowerCase();
+  const b = obj(req.body);
+  let username = str(b.username, 20).toLowerCase();
+  if (isUsername(username)) username = (await store.owner(username)) || username;
   if (limited('login:' + clientIp(req), 20, 15 * 60000) || limited('user:' + username + ':' + clientIp(req), 6, 15 * 60000))
     return res.status(429).json({ error: 'محاولات كتير، جرّب بعد ربع ساعة' });
   const u = isUsername(username) ? await store.getUser(username) : null;
@@ -145,6 +178,78 @@ api.post('/name', route(async (req, res) => {
   req.user.name = name;
   await store.saveUser(req.user);
   res.json(profile(req.user));
+}));
+/* ---------- البروفايل والحظر ---------- */
+async function target(req) {
+  const id = str(req.params.id || obj(req.body).id, 20);
+  return isUsername(id) ? store.getUser(id) : null;
+}
+api.get('/profile/:id', route(async (req, res) => {
+  const me = req.user, o = await target(req);
+  if (!o || o.blocked?.includes(me.username)) return res.status(404).json({ error: 'البروفايل غير متاح' });
+  const blockedByMe = !!me.blocked?.includes(o.username);
+  // معلومات عامة فقط
+  res.json({ id: o.username, handle: handleOf(o), name: o.name, av: avOf(o), watched: o.watched, self: o === me, blockedByMe,
+    friend: me.friends.includes(o.username), incoming: me.requests.includes(o.username), sent: o.requests.includes(me.username) });
+}));
+api.get('/avatar/:id', route(async (req, res) => {
+  const o = await target(req);
+  if (!o?.avatar || o.blocked?.includes(req.user.username)) return res.status(404).end();
+  res.set('Cache-Control', 'private, max-age=86400').type('image/jpeg').send(Buffer.from(o.avatar, 'base64'));
+}));
+api.post('/avatar', route(async (req, res) => {
+  const image = obj(req.body).image;
+  if (limited('av:' + req.user.username, 10, 36e5)) return res.status(429).json({ error: 'على مهلك شوي' });
+  if (image === null) { delete req.user.avatar; }
+  else {
+    if (!isB64(image, 100, 30000) || !image.startsWith('/9j/')) return res.status(400).json({ error: 'صورة غير صالحة' });
+    req.user.avatar = image; req.user.avatarV = Date.now();
+  }
+  await store.saveUser(req.user);
+  res.json(profile(req.user));
+}));
+api.post('/handle', route(async (req, res) => {
+  const u = req.user, handle = str(obj(req.body).handle, 20).toLowerCase();
+  if (!isUsername(handle)) return res.status(400).json({ error: 'اسم المستخدم: 3-20 حرف إنكليزي أو رقم أو _' });
+  if (handle === handleOf(u)) return res.json(profile(u));
+  if (limited('handle:' + u.username, 3, 864e5)) return res.status(429).json({ error: 'غيّرت الاسم كتير اليوم، جرّب بكرا' });
+  if (handle !== u.username && await store.countNames(u.username) >= 6 && (await store.owner(handle)) !== u.username)
+    return res.status(400).json({ error: 'وصلت لحد تغيير الاسم' });
+  // الأسماء القديمة تبقى محجوزة لصاحبها حتى لا ينتحلها أحد
+  if (!(await store.claim(handle, u.username))) return res.status(409).json({ error: 'اسم المستخدم مأخوذ' });
+  u.handle = handle;
+  await store.saveUser(u);
+  u.friends.forEach(x => io.to('u:' + x).emit('social'));
+  res.json(profile(u));
+}));
+api.get('/blocked', route(async (req, res) => {
+  const list = await Promise.all((req.user.blocked || []).map(id => store.getUser(id)));
+  res.json({ blocked: list.filter(Boolean).map(o => ({ id: o.username, handle: handleOf(o), name: o.name })) });
+}));
+api.post('/block', route(async (req, res) => {
+  const me = req.user, o = await target(req);
+  if (!o || o === me) return res.status(400).json({ error: 'مستخدم غير صالح' });
+  me.blocked ||= [];
+  if (!me.blocked.includes(o.username)) {
+    if (me.blocked.length >= 500) return res.status(400).json({ error: 'قائمة الحظر ممتلئة' });
+    me.blocked.push(o.username);
+  }
+  for (const [a, b] of [[me, o], [o, me]]) {
+    a.friends = a.friends.filter(x => x !== b.username);
+    a.requests = a.requests.filter(x => x !== b.username);
+  }
+  await store.saveUser(me); await store.saveUser(o);
+  applyBlock(me, o);
+  io.to('u:' + me.username).to('u:' + o.username).emit('social');
+  res.json({ ok: true });
+}));
+api.post('/unblock', route(async (req, res) => {
+  const me = req.user, o = await target(req);
+  if (!o) return res.status(400).json({ error: 'مستخدم غير صالح' });
+  me.blocked = (me.blocked || []).filter(x => x !== o.username);
+  await store.saveUser(me);
+  for (const r of rooms.values()) broadcast(r);
+  res.json({ ok: true });
 }));
 app.use('/api', api);
 
@@ -179,8 +284,10 @@ function hasTicket(u, room, socketId) {
   return !!t && Date.now() - t < (s.type === 'live' ? 6 : 24) * 36e5;
 }
 function broadcast(room) {
-  const users = [...room.users.values()].map(m => ({ id: m.id, uid: m.user.username, name: m.user.name, mic: m.mic, ticket: hasTicket(m.user, room, m.id) }));
-  for (const m of room.users.values()) {
+  const all = [...room.users.values()];
+  for (const m of all) {
+    // كل واحد يشوف القاعة بلا الأشخاص المحظورين معه
+    const users = all.filter(x => !blk(m.user, x.user)).map(x => ({ id: x.id, uid: x.user.username, name: x.user.name, av: avOf(x.user), mic: x.mic, ticket: hasTicket(x.user, room, x.id) }));
     const ok = hasTicket(m.user, room, m.id);
     io.to(m.id).emit('room', {
       code: room.code, title: room.title, isPublic: room.isPublic, hostId: room.hostId, everyoneControls: room.everyoneControls,
@@ -189,7 +296,24 @@ function broadcast(room) {
     });
   }
 }
-const publicRooms = () => [...rooms.values()].filter(r => r.isPublic).slice(0, 50).map(r => ({
+function toRoom(room, from, event, data) {
+  for (const m of room.users.values()) if (!blk(from, m.user)) io.to(m.id).emit(event, data);
+}
+// يطبَّق الحظر فوراً على القاعات المفتوحة
+function applyBlock(a, b) {
+  for (const room of [...rooms.values()]) {
+    const mine = [...room.users.values()].filter(m => m.user === a), theirs = [...room.users.values()].filter(m => m.user === b);
+    if (!mine.length || !theirs.length) continue;
+    const host = room.users.get(room.hostId)?.user;
+    if (host === a || host === b) {
+      for (const m of host === a ? theirs : mine) { io.to(m.id).emit('kicked'); m.leave(); }
+    } else {
+      for (const x of mine) for (const y of theirs) { io.to(x.id).emit('peer-left', y.id); io.to(y.id).emit('peer-left', x.id); }
+      broadcast(room);
+    }
+  }
+}
+const publicRooms = viewer => [...rooms.values()].filter(r => r.isPublic && !blk(viewer, r.users.get(r.hostId).user)).slice(0, 50).map(r => ({
   code: r.code, title: r.title, host: r.users.get(r.hostId)?.user.name || '', count: r.users.size, locked: !!r.password, showing: !!r.state.source,
 }));
 const online = name => (io.sockets.adapter.rooms.get('u:' + name)?.size || 0) > 0;
@@ -239,11 +363,14 @@ io.on('connection', socket => {
     if (r.state.source?.owner === socket.id) r.state = emptyState();
     if (r.hostId === socket.id) r.hostId = r.users.keys().next().value;
     socket.to('r:' + r.code).emit('peer-left', socket.id);
-    socket.to('r:' + r.code).emit('system', `${user.name} طلع من القاعة`);
+    toRoom(r, user, 'system', `${user.name} طلع من القاعة`);
+    // إذا انتقلت الإدارة لشخص محظور مع أحد الحضور، يخرج ذلك الشخص
+    const host = r.users.get(r.hostId).user;
+    for (const m of [...r.users.values()]) if (blk(host, m.user)) { io.to(m.id).emit('kicked'); m.leave(); }
     broadcast(r);
   }
 
-  on('rooms', 15, (_, ack) => ack({ rooms: publicRooms() }));
+  on('rooms', 15, (_, ack) => ack({ rooms: publicRooms(user) }));
   on('join', 8, (data, ack) => {
     const d = obj(data);
     if (room) return ack({ error: 'إنت بقاعة' });
@@ -257,7 +384,7 @@ io.on('connection', socket => {
       rooms.set(code, target);
     } else {
       target = rooms.get(str(d.code, 10).toUpperCase());
-      if (!target) return ack({ error: 'القاعة غير موجودة' });
+      if (!target || blk(user, target.users.get(target.hostId).user)) return ack({ error: 'القاعة غير موجودة' });
       if (target.password && target.password !== password) {
         if (limited('roompw:' + me, 5, 60000)) return ack({ error: 'محاولات كتير' });
         return ack({ error: target.password && !password ? 'القاعة محمية بكلمة سر' : 'كلمة السر غلط', needPassword: true });
@@ -265,11 +392,11 @@ io.on('connection', socket => {
       if (target.users.size >= MAX_USERS) return ack({ error: 'القاعة ممتلئة' });
     }
     room = target;
-    const peers = [...room.users.keys()];
-    room.users.set(socket.id, { id: socket.id, user, mic: false });
+    const peers = [...room.users.values()].filter(m => !blk(user, m.user)).map(m => m.id);
+    toRoom(room, user, 'system', `${user.name} دخل القاعة 🎟️`);
+    room.users.set(socket.id, { id: socket.id, user, mic: false, leave });
     socket.join('r:' + room.code);
-    ack({ ok: true, id: socket.id, peers, code: room.code, chat: room.chat });
-    socket.to('r:' + room.code).emit('system', `${user.name} دخل القاعة 🎟️`);
+    ack({ ok: true, id: socket.id, peers, code: room.code, chat: room.chat.filter(c => !blk(user, c.user)).map(c => c.msg) });
     broadcast(room);
   });
   on('leave', 10, (_, ack) => { leave(); ack({ ok: true }); });
@@ -324,29 +451,33 @@ io.on('connection', socket => {
   on('chat', 15, text => {
     text = str(text, 500);
     if (!member() || !text) return;
-    const msg = { from: socket.id, name: user.name, text };
-    room.chat.push(msg);
+    const msg = { from: socket.id, uid: me, name: user.name, text };
+    room.chat.push({ msg, user });
     if (room.chat.length > 100) room.chat.shift();
-    io.to('r:' + room.code).emit('chat', msg);
+    toRoom(room, user, 'chat', msg);
   });
   on('react', 20, e => { if (member() && ['😂', '😍', '😱', '😢', '👏', '🔥', '🍿'].includes(e)) io.to('r:' + room.code).emit('react', e); });
   on('mic', 20, v => { if (member()) { member().mic = !!v; broadcast(room); } });
   on('signal', 600, d => {
     const { to, data } = obj(d);
-    if (room && typeof to === 'string' && room.users.has(to)) io.to(to).emit('signal', { from: socket.id, data: obj(data) });
+    const other = room && typeof to === 'string' && room.users.get(to);
+    if (other && !blk(user, other.user)) io.to(to).emit('signal', { from: socket.id, data: obj(data) });
   });
   on('time-sync', 10, (_, ack) => ack(Date.now()));
 
   /* ---------- الأصدقاء والدردشة الخاصة المشفرة ---------- */
   on('friends', 30, async (_, ack) => {
-    const list = await Promise.all(user.friends.map(async f => { const u = await store.getUser(f); return u && { username: f, name: u.name, pub: u.pub, watched: u.watched, online: online(f) }; }));
-    ack({ friends: list.filter(Boolean), requests: user.requests });
+    const list = await Promise.all(user.friends.map(async f => { const u = await store.getUser(f); return u && !blk(user, u) && { username: f, handle: handleOf(u), av: avOf(u), name: u.name, pub: u.pub, watched: u.watched, online: online(f) }; }));
+    const requests = await Promise.all(user.requests.map(async f => { const u = await store.getUser(f); return u && !blk(user, u) && { username: f, handle: handleOf(u), name: u.name, av: avOf(u) }; }));
+    ack({ friends: list.filter(Boolean), requests: requests.filter(Boolean) });
   });
   on('friend-add', 5, async (name, ack) => {
-    name = str(name, 20).toLowerCase();
-    if (!isUsername(name) || name === me) return ack({ error: 'اسم غير صالح' });
-    const other = await store.getUser(name);
-    if (!other) return ack({ error: 'ما في مستخدم بهالاسم' });
+    const other = await findByName(name);
+    if (other === user) return ack({ error: 'اسم غير صالح' });
+    if (other && user.blocked?.includes(other.username)) return ack({ error: 'إنت حاظر هالمستخدم. ارفع الحظر أولاً' });
+    // من حظرك يظهر كأنه غير موجود
+    if (!other || other.blocked?.includes(me)) return ack({ error: 'ما في مستخدم بهالاسم' });
+    name = other.username;
     if (user.friends.includes(name)) return ack({ error: 'صاحبك من قبل' });
     if (user.requests.includes(name)) return accept(other, ack);
     if (!other.requests.includes(me)) {
@@ -357,6 +488,7 @@ io.on('connection', socket => {
     ack({ ok: true, message: 'انبعت الطلب ✅' });
   });
   async function accept(other, ack) {
+    if (blk(user, other)) return ack({ error: 'ما في طلب' });
     if (user.friends.length >= 200 || other.friends.length >= 200) return ack({ error: 'قائمة الأصدقاء ممتلئة' });
     user.requests = user.requests.filter(r => r !== other.username);
     other.requests = other.requests.filter(r => r !== me);
@@ -376,14 +508,16 @@ io.on('connection', socket => {
   });
   on('dm-send', 15, async (d, ack) => {
     const { to, iv, ct } = obj(d);
-    if (!user.friends.includes(to) || !isB64(iv, 16, 16) || !isB64(ct, 20, 6000)) return ack({ error: 'رسالة غير صالحة' });
+    const peer = user.friends.includes(to) && await store.getUser(to);
+    if (!peer || blk(user, peer) || !isB64(iv, 16, 16) || !isB64(ct, 20, 6000)) return ack({ error: 'رسالة غير صالحة' });
     const msg = { from: me, to, iv, ct, ts: Date.now() };
     await store.addMessage(msg);
     io.to('u:' + to).to('u:' + me).emit('dm', msg);
     ack({ ok: true });
   });
   on('dm-history', 20, async (name, ack) => {
-    if (!user.friends.includes(name)) return ack({ error: 'مش من أصحابك' });
+    const peer = user.friends.includes(name) && await store.getUser(name);
+    if (!peer || blk(user, peer)) return ack({ error: 'مش من أصحابك' });
     ack({ messages: await store.history(me, name) });
   });
 

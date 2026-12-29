@@ -31,7 +31,7 @@ header b{margin-inline-end:auto;color:#f4cd7c}
 #screen:not(:fullscreen) #toast{display:none}
 #count{position:absolute;inset:0;display:grid;place-items:center;font-size:8rem;color:#f4cd7c;z-index:6;pointer-events:none}
 #count:empty{display:none}
-#unblock{position:absolute;inset:0;margin:auto;width:max-content;height:max-content;z-index:7}
+#unblock{position:fixed;left:0;right:0;bottom:calc(84px + env(safe-area-inset-bottom));margin:auto;width:max-content;height:max-content;z-index:15;box-shadow:0 6px 24px #000c}
 #controls,#bar,.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 #controls{direction:ltr}
 #controls input{padding:0;accent-color:#e7b75f}
@@ -118,3 +118,53 @@ nav i{font-style:normal;color:#ffd36b;font-weight:700}
 #theater{grid-template-columns:minmax(0,1fr) 320px}
 #theater header{min-width:0}#theater header b{flex:1;text-align:center}#theater header button{margin:0}
 @media(max-width:800px){#theater{grid-template-columns:minmax(0,1fr)}#theater header{gap:4px;padding:6px;flex-wrap:wrap}#theater header button{padding:5px 7px;font-size:.78rem}#theater header b{font-size:.85rem;flex-basis:100%;order:-1}#hall,#chat{min-width:0}}
+
+/* ===== الإصدار 3: أسود / أحمر غامق / ذهبي ===== */
+@font-face{font-family:Tajawal;font-weight:400;font-display:swap;src:url(/vendor/tajawal-arabic-400.woff2) format('woff2');unicode-range:U+0600-06FF,U+0750-077F,U+08A0-08FF,U+FB50-FDFF,U+FE70-FEFF,U+200C-200F}
+@font-face{font-family:Tajawal;font-weight:400;font-display:swap;src:url(/vendor/tajawal-latin-400.woff2) format('woff2');unicode-range:U+0000-00FF,U+2013-2026,U+2066-2069}
+@font-face{font-family:Tajawal;font-weight:700;font-display:swap;src:url(/vendor/tajawal-arabic-700.woff2) format('woff2');unicode-range:U+0600-06FF,U+0750-077F,U+08A0-08FF,U+FB50-FDFF,U+FE70-FEFF,U+200C-200F}
+@font-face{font-family:Tajawal;font-weight:700;font-display:swap;src:url(/vendor/tajawal-latin-700.woff2) format('woff2');unicode-range:U+0000-00FF,U+2013-2026,U+2066-2069}
+@font-face{font-family:Tajawal;font-weight:800;font-display:swap;src:url(/vendor/tajawal-arabic-800.woff2) format('woff2');unicode-range:U+0600-06FF,U+0750-077F,U+08A0-08FF,U+FB50-FDFF,U+FE70-FEFF,U+200C-200F}
+@font-face{font-family:Tajawal;font-weight:800;font-display:swap;src:url(/vendor/tajawal-latin-800.woff2) format('woff2');unicode-range:U+0000-00FF,U+2013-2026,U+2066-2069}
+:root{--bg:#0a0506;--card:#17090c;--line:#c99a4a40;--gold:#e7b75f;--gold2:#f4d58d;--red:#7d0f20;--text:#f6ecdd}
+body{font-family:Tajawal,system-ui,"Segoe UI",Tahoma,sans-serif;background:var(--bg);color:var(--text);line-height:1.5}
+input,button,.btn{border-radius:12px;border-color:var(--line);background:#1b0b0f;transition:border-color .2s,transform .12s,filter .2s}
+button:active,.btn:active{transform:scale(.97)}
+input:focus,button:focus-visible{outline:2px solid var(--gold);outline-offset:1px}
+.gold{background:linear-gradient(180deg,#f7dc96,#c48f37);color:#201200;border:0;font-weight:800}
+.gold:hover{filter:brightness(1.08)}
+.danger{border-color:#c9404f;color:#ff9aa5}
+#lobby{background:radial-gradient(ellipse 90% 38% at 50% 0,#7d0f2088,transparent 70%),var(--bg);padding:14px 16px calc(14px + env(safe-area-inset-bottom))}
+.card{width:min(420px,100%);gap:12px}
+.logo{width:88px;height:88px;border:1px solid var(--gold);box-shadow:0 0 28px #c48f3755}
+h1.marquee{font-size:2rem;font-weight:800;padding:18px;border-radius:16px}
+#home,#tab-rooms,#tab-friends,#tab-me{gap:12px}
+.wallet{background:linear-gradient(135deg,#2a0b11,var(--card));border-color:var(--line);border-radius:16px;padding:12px}
+.greet{font-weight:700;font-size:1.1rem}.greet bdi{color:var(--gold2)}
+.chips{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin-top:6px}
+.chips span{border:1px solid var(--line);border-radius:99px;padding:3px 12px;background:#0004;white-space:nowrap}
+nav{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:4px}
+nav button{border:0;background:none;font-weight:700}
+nav .active{background:linear-gradient(#a3162b,#6b0c1b);border:0}
+.item,.stat{background:var(--card);border:1px solid var(--line);border-radius:14px}
+.item .person{flex:1;min-width:0;display:flex;gap:10px;align-items:center;text-align:start;background:none;border:0;padding:0;white-space:normal}
+.person span{display:flex;flex-direction:column;min-width:0;opacity:1;font-size:1rem}
+.person b,.person small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.av{position:relative;display:grid;place-items:center;flex:none;width:44px;height:44px;border-radius:50%;overflow:hidden;font-style:normal;font-weight:800;color:var(--gold2);background:var(--red);border:2px solid var(--line)}
+.av img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.big .av{width:104px;height:104px;font-size:2.4rem;margin:auto;border-color:var(--gold)}
+.seat .av{width:52px;height:46px;margin:0 auto 2px;border-radius:20px 20px 8px 8px;font-size:1.3rem}
+.seat.talking .av{border-color:#6dff9b;box-shadow:0 0 14px #6dff9b}
+#messages .who{cursor:pointer}
+#messages bdi,.item bdi{unicode-bidi:isolate}
+.applink{display:block;direction:ltr;white-space:nowrap;overflow-x:auto;margin:4px 0 8px;font-size:.85rem;color:var(--gold2)}
+.hint{font-size:.85rem;min-height:0}.hint:empty{display:none}.hint.good{color:#7fe7a3}.hint.bad{color:#ff9aa5}
+.center{text-align:center;justify-content:center}
+#profile{z-index:25;overflow:auto;text-align:center}
+.panel{background:var(--bg)}
+.panel,#home,#tab-rooms,#tab-friends,#tab-me{animation:rise .25s ease-out}
+@keyframes rise{from{opacity:0;transform:translateY(8px)}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+.seat div{position:relative;z-index:1;text-shadow:0 0 4px #000,0 0 4px #000}
+.seat .av{margin-bottom:8px}
+input[dir=ltr]:placeholder-shown{direction:rtl;text-align:right}
